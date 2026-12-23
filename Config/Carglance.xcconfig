@@ -1,0 +1,6 @@
+// Change these in Config/Local.xcconfig, which git ignores.
+BUNDLE_ID = com.example.carglance
+APP_GROUP = group.$(BUNDLE_ID)
+DEVELOPMENT_TEAM =
+
+#include? "Local.xcconfig"

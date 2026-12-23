@@ -107,7 +107,11 @@ public struct ProviderKind: Identifiable, Sendable {
 
 public enum Providers {
     /// Add a provider here to offer it on the Connect screen.
-    public static let available: [ProviderKind] = []
+    /// The read-only BYD connection comes first, so it can be tried before commands are possible.
+    public static let available: [ProviderKind] = [
+        .byd(region: .australia, controls: false),
+        .byd(region: .australia, controls: true),
+    ]
 }
 
 /// Saved connection values.

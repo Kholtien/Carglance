@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 public enum Detail: String, CaseIterable, Hashable, Sendable {
     case climate, charging, status, settings, location
@@ -201,12 +202,40 @@ public enum VehicleFormat {
     }
 }
 
+/// The last lock reading, for the lock shortcut. It reveals whether the car is open, so it's kept in this
+/// device's Keychain rather than in the app's preferences, and never leaves the device.
 public enum PrivateReadingStore {
-    private static let key = "private.lock"
+    private static let legacyKey = "private.lock"
     public struct Reading: Codable, Sendable { public var locked: Bool?; public var date: Date; public var demo: Bool }
-    public static func write(_ snapshot: VehicleSnapshot, demo: Bool) {
-        if let data = try? JSONEncoder().encode(Reading(locked:snapshot.locked,date:snapshot.updated,demo:demo)) { UserDefaults.standard.set(data,forKey:key) }
+
+    private static var query: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: "Carglance.privateReading",
+         kSecAttrAccount as String: "lock"]
     }
-    public static func read() -> Reading? { guard let data = UserDefaults.standard.data(forKey:key) else { return nil }; return try? JSONDecoder().decode(Reading.self,from:data) }
-    public static func clear() { UserDefaults.standard.removeObject(forKey:key) }
+
+    public static func write(_ snapshot: VehicleSnapshot, demo: Bool) {
+        UserDefaults.standard.removeObject(forKey: legacyKey)
+        guard let data = try? JSONEncoder().encode(Reading(locked: snapshot.locked, date: snapshot.updated, demo: demo)) else { return }
+        let values: [String: Any] = [kSecValueData as String: data,
+                                     kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        if SecItemUpdate(query as CFDictionary, values as CFDictionary) == errSecItemNotFound {
+            SecItemAdd(query.merging(values) { _, new in new } as CFDictionary, nil)
+        }
+    }
+
+    public static func read() -> Reading? {
+        // Readings saved by earlier builds in plain preferences are dropped, not moved.
+        UserDefaults.standard.removeObject(forKey: legacyKey)
+        var lookup = query
+        lookup[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(lookup as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
+        return try? JSONDecoder().decode(Reading.self, from: data)
+    }
+
+    public static func clear() {
+        UserDefaults.standard.removeObject(forKey: legacyKey)
+        SecItemDelete(query as CFDictionary)
+    }
 }

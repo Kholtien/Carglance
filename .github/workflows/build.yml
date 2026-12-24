@@ -1,6 +1,6 @@
 name: Test and build IPA
 
-# Runs the CarglanceCore tests (the BYD protocol tests among them) on every push,
+# Runs the CarglanceCore tests (the BYD protocol tests among them) on an iOS Simulator on every push,
 # and builds an unsigned, ad-hoc signed IPA for SideStore or AltStore when run by hand
 # (Actions tab, Run workflow). The sideloading tool re-signs it with your own Apple ID.
 #
@@ -19,14 +19,33 @@ concurrency:
 
 jobs:
   test:
-    name: swift test
+    name: CarglanceCore tests (iOS Simulator)
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - run: xcodebuild -version && swift --version
+      - run: xcodebuild -version
+      # CarglanceCore uses ActivityKit, so `swift test` on macOS can't build it. Test it on an iOS Simulator.
+      # The app project is moved aside so xcodebuild opens the package itself.
       - name: Run CarglanceCore tests
-        run: swift test
+        run: |
+          set -o pipefail
+          mv Carglance.xcodeproj /tmp/Carglance.xcodeproj
+          DEVICE=$(xcrun simctl list devices available iPhone | grep -Eo '[0-9A-F-]{36}' | head -1)
+          test -n "$DEVICE"
+          SCHEME=$(xcodebuild -list -json | python3 -c 'import json,sys; s=json.load(sys.stdin)["workspace"]["schemes"]; print(next((x for x in s if x.endswith("-Package")), s[0]))')
+          echo "Scheme $SCHEME on simulator $DEVICE"
+          xcodebuild test -scheme "$SCHEME" -destination "id=$DEVICE" -skipPackagePluginValidation \
+            | tee test.log | grep -E --line-buffered "error:|Test Case .* failed|\*\* TEST|Executed" || true
+          grep -q "\*\* TEST SUCCEEDED \*\*" test.log
+      - name: Upload test log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-log
+          path: test.log
+          retention-days: 7
+          if-no-files-found: ignore
 
   ipa:
     name: Build unsigned IPA
